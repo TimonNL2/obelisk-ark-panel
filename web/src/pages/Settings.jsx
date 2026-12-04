@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Cog, Wrench, Users, KeyRound, Info, Plus, Trash2, Download, RefreshCw, CheckCircle2, ArrowUpCircle, Save, Archive, HardDrive } from 'lucide-react';
+import { Cog, Wrench, Users, KeyRound, Info, Plus, Trash2, Download, RefreshCw, CheckCircle2, ArrowUpCircle, Save, Archive, HardDrive, ScrollText } from 'lucide-react';
 import { del, get, post, put } from '../lib/api.js';
 import { usePoll } from '../lib/hooks.js';
 import { dateTime, timeAgo } from '../lib/format.js';
 import { useApp } from '../App.jsx';
+import { Account, ActivityLog, About } from './SecuritySettings.jsx';
 import {
   Alert, Badge, Button, Card, CardHeader, Field, Input, Loading, Modal, PageHeader, Select, Tabs, Toggle, cx, useAction, useConfirm, useToast,
 } from '../components/ui.jsx';
@@ -15,6 +16,7 @@ const TABS = [
   { id: 'tools', label: 'Tools', icon: Wrench },
   { id: 'users', label: 'Users', icon: Users },
   { id: 'account', label: 'My account', icon: KeyRound },
+  { id: 'activity', label: 'Activity log', icon: ScrollText },
   { id: 'about', label: 'About & update', icon: Info },
 ];
 
@@ -222,13 +224,23 @@ function UsersTab() {
             <div key={u.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
               <div className="flex size-8 items-center justify-center rounded-full bg-brand-500/20 text-xs font-semibold uppercase text-brand-300">{u.username[0]}</div>
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">{u.username} {u.id === me.id && <span className="text-xs text-ink-400">(you)</span>}</div>
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  {u.username} {u.id === me.id && <span className="text-xs text-ink-400">(you)</span>}
+                  {u.twoFactor ? <Badge color="green">2FA on</Badge> : <Badge color="yellow">No 2FA</Badge>}
+                </div>
                 <div className="text-xs text-ink-400">Created {dateTime(u.createdAt)}, last login {timeAgo(u.lastLoginAt)}</div>
               </div>
               <Button size="sm" variant="ghost" onClick={async () => {
                 const pw = await confirm({ title: `New password for ${u.username}`, input: true, placeholder: 'At least 8 characters', confirmLabel: 'Set password' });
                 if (pw) run('pw', () => put(`/users/${u.id}/password`, { password: pw }), 'Password changed');
               }}>Change password</Button>
+              {u.id !== me.id && u.twoFactor && (
+                <Button size="sm" variant="ghost" onClick={async () => {
+                  if (await confirm({ title: `Turn off two-factor login for ${u.username}?`, message: 'Only do this when they lost their phone and recovery codes. They are signed out everywhere.', danger: true, confirmLabel: 'Reset 2FA' })) {
+                    run('2fa', async () => { await post(`/users/${u.id}/reset-2fa`); await reload(); }, 'Two-factor login turned off');
+                  }
+                }}>Reset 2FA</Button>
+              )}
               {u.id !== me.id && (
                 <Button size="icon" variant="danger-ghost" aria-label="Delete user" onClick={async () => {
                   if (await confirm({ title: `Delete ${u.username}?`, danger: true, confirmLabel: 'Delete' })) run('del', async () => { await del(`/users/${u.id}`); await reload(); });
@@ -250,66 +262,6 @@ function UsersTab() {
   );
 }
 
-function Account() {
-  const [form, setForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
-  const [busy, run] = useAction();
-  const toast = useToast();
-  const submit = (e) => {
-    e.preventDefault();
-    if (form.newPassword !== form.confirm) { toast.error('The new passwords do not match'); return; }
-    run('pw', async () => { await post('/auth/password', form); setForm({ currentPassword: '', newPassword: '', confirm: '' }); }, 'Password changed. Other sessions were signed out.');
-  };
-  return (
-    <Card className="max-w-xl">
-      <CardHeader icon={KeyRound} title="Change password" />
-      <form className="space-y-4 p-5" onSubmit={submit}>
-        <Field label="Current password"><Input type="password" required autoComplete="current-password" value={form.currentPassword} onChange={(e) => setForm({ ...form, currentPassword: e.target.value })} /></Field>
-        <Field label="New password" hint="At least 8 characters."><Input type="password" required minLength={8} autoComplete="new-password" value={form.newPassword} onChange={(e) => setForm({ ...form, newPassword: e.target.value })} /></Field>
-        <Field label="Repeat new password"><Input type="password" required autoComplete="new-password" value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} /></Field>
-        <Button type="submit" variant="primary" loading={busy === 'pw'}>Change password</Button>
-      </form>
-    </Card>
-  );
-}
-
-function About() {
-  const { data: info, reload } = usePoll(() => get('/system/info'), 2000);
-  const [busy, run] = useAction();
-  const confirm = useConfirm();
-  const [show, setShow] = useState(false);
-  if (!info) return <Loading />;
-  const job = info.jobs.panel;
-  const rows = [
-    ['Version', `${info.version}${info.commit ? ` (${info.commit})` : ''}`],
-    ['Node.js', info.node],
-    ['Data folder', info.dataDir],
-    ['Panel port', info.panelPort],
-    ['Public IP', info.publicIp || 'unknown'],
-    ['Local IPs', info.localIps.join(', ') || '—'],
-  ];
-  return (
-    <div className="space-y-5">
-      <Card>
-        <CardHeader icon={Info} title="About this panel" />
-        <div className="divide-y divide-ink-700/60 px-5">
-          {rows.map(([k, v]) => <div key={k} className="flex justify-between gap-4 py-2.5 text-sm"><span className="text-ink-300">{k}</span><span className="truncate font-mono text-ink-100">{v}</span></div>)}
-        </div>
-      </Card>
-      <Card>
-        <CardHeader icon={ArrowUpCircle} title="Update the panel" subtitle="Pulls the latest version from GitHub, rebuilds and restarts the panel. Game servers keep running." />
-        <div className="flex flex-wrap items-center justify-between gap-3 p-5">
-          <p className="text-sm text-ink-300">You can also update from the shell: <code className="rounded bg-ink-800 px-1 font-mono text-ink-100">sudo arkpanel update</code></p>
-          <Button variant="primary" icon={Download} loading={busy === 'up' || job?.running} onClick={async () => {
-            if (!(await confirm({ title: 'Update the panel now?', message: 'The panel restarts at the end and you may need to reload the page.', confirmLabel: 'Update' }))) return;
-            run('up', async () => { await post('/system/update-panel'); setShow(true); await reload(); });
-          }}>Update panel</Button>
-        </div>
-      </Card>
-      <JobLog job={show ? job : null} title="Updating panel" onClose={() => setShow(false)} />
-    </div>
-  );
-}
-
 export default function Settings() {
   const { tab = 'general' } = useParams();
   const navigate = useNavigate();
@@ -323,6 +275,7 @@ export default function Settings() {
         {tab === 'tools' && <Tools />}
         {tab === 'users' && <UsersTab />}
         {tab === 'account' && <Account />}
+        {tab === 'activity' && <ActivityLog />}
         {tab === 'about' && <About />}
       </div>
     </>

@@ -117,6 +117,8 @@ sudo arkpanel logs                # follow the panel log
 sudo arkpanel restart             # restart the panel (game servers keep running)
 sudo arkpanel update              # update to the latest version
 sudo arkpanel reset-password admin
+sudo arkpanel reset-2fa admin      # lost phone and recovery codes
+sudo arkpanel enable-https         # or disable-https
 sudo arkpanel create-user friend
 sudo arkpanel stop-servers        # save + stop all game servers
 sudo arkpanel uninstall
@@ -127,7 +129,14 @@ You can also update the panel from **Settings → About & update**.
 ## Security
 
 - **Runs unprivileged.** The panel and all game servers run as the `arkpanel` system user, never as root.
-- **Sandboxed with systemd.** No privilege escalation, no Linux capabilities, a read-only operating system, and write access only to `/opt/arkpanel`, the data folder and `/tmp`. Kernel settings, modules, logs and cgroups are protected.
+- **Sandboxed with systemd.** No privilege escalation, no Linux capabilities, a read-only operating system (including the panel's own code), write access only to the data folder, `/tmp` and backup mounts, and other users' processes are invisible. Kernel settings, modules, logs and cgroups are protected.
+- **Game servers and mods can't reach root.** The code in `/opt/arkpanel` belongs to root and is read-only for the panel and everything it starts. Updates download a fresh copy into a root-only folder, build it there and swap it in; the update button only leaves a request for the root `arkpanel-update` service, which fetches the official version from the address in the root-owned config.
+- **Two-factor login (TOTP)** with any authenticator app, single-use recovery codes and replay protection. Lost your phone: `sudo arkpanel reset-2fa <user>`.
+- **Sessions** end after 14 days without use and always after 60 days; see and sign out your sessions under My account. Logging out, changing a password or deleting a user closes open consoles immediately.
+- **Login protection** per IP address and per account (locks for 15 minutes after 30 failures, also from many addresses).
+- **Activity log** of logins (also failed ones) and every change, with user and IP address (Settings → Activity log). Passwords and file contents are never written to it.
+- **Built-in HTTPS** with a self-signed certificate (offered by the installer, or `sudo arkpanel enable-https`), `__Host-` session cookie, TLS 1.2+.
+- **Database snapshots** every hour (last 48 kept) in `<data>/db-snapshots`.
 - **Private files.** The data folder and code are `750`, the database `600`, the config file `640`.
 - **Firewall (optional, offered by the installer).** Only SSH (rate-limited), the panel port and the game ports are open. RCON stays closed to the outside.
 - **Web panel:**

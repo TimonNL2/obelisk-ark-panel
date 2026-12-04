@@ -67,6 +67,21 @@ try {
       console.log(`Password for "${user.username}" reset.${pw ? '' : `\nNew password: ${password}`}`);
       break;
     }
+    case 'reset-2fa': {
+      // For a lost phone: turns off two-factor login for one user (needs shell access as root).
+      requireStopped();
+      const [username] = args;
+      const user = db.data.users.find((u) => u.username.toLowerCase() === String(username || '').toLowerCase());
+      if (!user) throw new Error(`User "${username}" not found`);
+      delete user.totp;
+      delete user.totpPending;
+      db.data.sessions = db.data.sessions.filter((s) => s.userId !== user.id);
+      db.saveNow();
+      const { audit } = await import('./audit.js');
+      audit({ user: 'shell (root)', action: 'reset two-factor login', target: user.username });
+      console.log(`Two-factor login turned off for "${user.username}". They can turn it on again under My account.`);
+      break;
+    }
     case 'list-users':
       for (const u of db.data.users) console.log(`${u.username}\t(created ${u.createdAt})`);
       if (!db.data.users.length) console.log('No users.');

@@ -1,7 +1,8 @@
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, data = null) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -21,7 +22,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   const isJson = res.headers.get('content-type')?.includes('application/json');
   const data = isJson ? await res.json() : await res.text();
   if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('arkpanel:unauthorized'));
-  if (!res.ok) throw new ApiError((isJson && data?.error) || res.statusText || 'Request failed', res.status);
+  if (!res.ok) throw new ApiError((isJson && data?.error) || res.statusText || 'Request failed', res.status, isJson ? data : null);
   return data;
 }
 

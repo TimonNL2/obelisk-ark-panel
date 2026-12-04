@@ -13,6 +13,7 @@ import { publicIp, localIps } from '../network.js';
 import * as tools from '../tools.js';
 import * as sm from '../serverManager.js';
 import { offsiteRoot, syncOffsite, testOffsitePath } from '../backups.js';
+import { readAudit } from '../audit.js';
 
 export const systemRouter = Router();
 
@@ -120,16 +121,40 @@ systemRouter.post('/system/check-updates', ah(async (req, res) => {
   res.json({ ok: true, servers: db.data.servers.map((s) => ({ id: s.id, buildId: s.buildId, latestBuildId: s.latestBuildId, updateAvailable: s.updateAvailable })) });
 }));
 
+/*
+ * The panel can't update itself (its code is read-only on purpose). It touches a request
+ * file; the root service arkpanel-update (watching that file) runs "arkpanel update", which
+ * only fetches the official version from GitHub. Progress is read from its root-owned log.
+ */
+const UPDATE_LOG = '/var/log/arkpanel-update.log';
+
+function readUpdateLog() {
+  let text = '';
+  try { text = fs.readFileSync(UPDATE_LOG, 'utf8'); } catch { return null; }
+  const lines = text.split('\n').map((l) => l.replace(/\x1b\[[0-9;]*m/g, '')).filter(Boolean); // eslint-disable-line no-control-regex
+  const started = lines.find((l) => l.startsWith('OBELISK_UPDATE_START'));
+  const done = lines.find((l) => l.startsWith('OBELISK_UPDATE_OK'));
+  const failed = lines.find((l) => l.startsWith('OBELISK_UPDATE_FAILED'));
+  return {
+    running: !!started && !done && !failed,
+    ok: !!done,
+    error: failed ? 'The update failed, see the log' : null,
+    startedAt: started ? started.split(' ')[1] : null,
+    log: lines.filter((l) => !l.startsWith('OBELISK_UPDATE_')).slice(-300),
+  };
+}
+
 systemRouter.post('/system/update-panel', (req, res) => {
-  if (!fs.existsSync(path.join(config.appDir, '.git'))) throw badRequest('The panel was not installed from git, update it manually.');
-  startJob('panel', async (log) => {
-    const script = path.join(config.appDir, 'scripts', 'self-update.sh');
-    const result = await runCommand('bash', [script], { cwd: config.appDir, onLine: log });
-    if (result.code !== 0) throw new Error(`Update script failed (exit ${result.code})`);
-    log('Update finished. Restarting the panel in 3 seconds (game servers keep running)...');
-    setTimeout(() => process.exit(0), 3000);
-  });
+  if (!config.isLinux) throw badRequest('Updating from the web panel only works on the Linux install.');
+  const current = readUpdateLog();
+  if (current?.running) throw conflict('An update is already running');
+  fs.mkdirSync(paths.run, { recursive: true });
+  fs.writeFileSync(path.join(paths.run, 'update-request'), `${new Date().toISOString()} ${req.user.username}\n`);
   res.status(202).json({ ok: true });
+});
+
+systemRouter.get('/system/update-panel', (req, res) => {
+  res.json(readUpdateLog() || { running: false, ok: false, error: null, log: [] });
 });
 
 /* ------------------------------ settings ------------------------------ */
@@ -161,6 +186,13 @@ systemRouter.put('/settings', (req, res) => {
   num('stopTimeoutSeconds', 15, 900);
   db.save();
   res.json(s);
+});
+
+/* ------------------------------ activity log ------------------------------ */
+
+systemRouter.get('/audit', (req, res) => {
+  const limit = Math.max(1, Math.min(1000, Number(req.query.limit) || 300));
+  res.json(readAudit({ limit, query: String(req.query.q || '').slice(0, 100) }));
 });
 
 /* ------------------------------ offsite backups ------------------------------ */

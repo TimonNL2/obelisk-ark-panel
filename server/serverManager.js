@@ -166,6 +166,8 @@ function applyEditableFields(server, input, { creating = false } = {}) {
     const ap = str(input.adminPassword, 64);
     if (!ap && !creating) throw badRequest('Admin password cannot be empty (it is needed for RCON)');
     if (/[?\s"]/.test(ap)) throw badRequest('Admin password cannot contain spaces, quotes or "?"');
+    // it also protects RCON, which anyone on the network can try to guess
+    if (ap && ap.length < 8) throw badRequest('Admin password must be at least 8 characters (it also protects RCON). Use the generate button for a strong one.');
     server.adminPassword = ap || randomPassword();
   }
   if (input.clusterId !== undefined) {

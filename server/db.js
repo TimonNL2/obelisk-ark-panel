@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import { paths } from './config.js';
 
@@ -75,6 +76,27 @@ class Store {
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
+    this.snapshot();
+  }
+
+  /**
+   * At most once an hour, keep a copy of the database (last 48 kept) so a corrupted
+   * or wrongly edited database can be restored: copy one back over panel.json.
+   */
+  snapshot() {
+    if (Date.now() - (this.lastSnapshot || 0) < 3600_000) return;
+    this.lastSnapshot = Date.now();
+    try {
+      const dir = path.join(path.dirname(this.file), 'db-snapshots');
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const name = `panel-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      fs.copyFileSync(this.file, path.join(dir, name));
+      fs.chmodSync(path.join(dir, name), 0o600);
+      const old = fs.readdirSync(dir).filter((f) => /^panel-.*\.json$/.test(f)).sort().reverse().slice(48);
+      for (const f of old) fs.rmSync(path.join(dir, f), { force: true });
+    } catch (err) {
+      console.error('[db] snapshot failed:', err.message);
+    }
   }
 }
 

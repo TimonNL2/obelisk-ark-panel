@@ -37,7 +37,11 @@ export const config = {
   dataDir,
   isLinux: process.platform === 'linux',
   trustProxy: process.env.TRUST_PROXY === '1',
-  secureCookies: process.env.SECURE_COOKIES === '1',
+  tlsCert: process.env.TLS_CERT || '',
+  tlsKey: process.env.TLS_KEY || '',
+  // cookies are marked Secure whenever the browser talks HTTPS (built-in or via a proxy)
+  secureCookies: process.env.SECURE_COOKIES === '1' || !!process.env.TLS_CERT,
+  hsts: process.env.HSTS === '1',
   version: JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')).version,
 };
 

@@ -1,5 +1,6 @@
 import { WebSocketServer } from 'ws';
-import { sessionUser } from './auth.js';
+import { sessionUser, findSession, sessionEvents } from './auth.js';
+import { audit } from './audit.js';
 import { getServer } from './db.js';
 import { hub } from './consoleHub.js';
 import { sendCommand } from './serverManager.js';
@@ -45,6 +46,8 @@ export function attachWebsocket(httpServer) {
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.user = found.user;
+      ws.sessionHash = found.session.hash;
+      ws.ip = req.socket.remoteAddress;
       wss.emit('connection', ws, req);
     });
   }
@@ -61,6 +64,9 @@ export function attachWebsocket(httpServer) {
 
     ws.on('message', async (raw) => {
       let msg;
+      // The session may have ended since the connection opened (logout, password change,
+      // user deleted): then this connection may not do anything anymore.
+      if (!findSession(ws.sessionHash)) { ws.close(4001, 'Session ended'); return; }
       try { msg = JSON.parse(raw.toString()); } catch { return; }
       if (!msg || typeof msg !== 'object') return;
       const id = String(msg.serverId || '');
@@ -73,15 +79,24 @@ export function attachWebsocket(httpServer) {
         subs.get(id)?.();
         subs.delete(id);
       } else if (msg.type === 'command') {
-        try { await sendCommand(id, msg.command); } catch (err) { send({ type: 'error', serverId: id, message: err.message }); }
+        let ok = true;
+        try { await sendCommand(id, msg.command); } catch (err) { ok = false; send({ type: 'error', serverId: id, message: err.message }); }
+        audit({ user: ws.user.username, ip: ws.ip, action: 'console command', target: getServer(id)?.name || id, ok, details: { command: String(msg.command || '').slice(0, 200) } });
       }
     });
     ws.on('close', () => { for (const off of subs.values()) off(); subs.clear(); });
   });
 
+  // Close connections right away when their session is removed (logout, password change, ...)
+  const closeEnded = () => {
+    for (const ws of wss.clients) if (!findSession(ws.sessionHash)) ws.close(4001, 'Session ended');
+  };
+  sessionEvents.on('changed', closeEnded);
+
   const ping = setInterval(() => {
     for (const ws of wss.clients) {
       if (!ws.isAlive) { ws.terminate(); continue; }
+      if (!findSession(ws.sessionHash)) { ws.close(4001, 'Session ended'); continue; }
       ws.isAlive = false;
       ws.ping();
     }

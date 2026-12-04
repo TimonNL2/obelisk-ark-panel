@@ -3,13 +3,21 @@
 set -euo pipefail
 
 APP_DIR="/opt/arkpanel"
-ENV_FILE="/etc/arkpanel/arkpanel.env"
+ENV_DIR="/etc/arkpanel"
+ENV_FILE="$ENV_DIR/arkpanel.env"
 SERVICE_USER="arkpanel"
+UPDATE_LOG="/var/log/arkpanel-update.log"
 NODE_BIN="$(command -v node || echo /usr/bin/node)"
 
 need_root() { [[ $EUID -eq 0 ]] || { echo "Run with sudo: sudo arkpanel $*"; exit 1; }; }
 as_user() { runuser -u "$SERVICE_USER" -- env HOME="$(getent passwd "$SERVICE_USER" | cut -d: -f6)" "$@"; }
 cli() { as_user "$NODE_BIN" "$APP_DIR/server/cli.js" "$@"; }
+
+# set KEY=VALUE in the env file (added when missing)
+set_env() {
+  local key="$1" value="$2"
+  if grep -q "^$key=" "$ENV_FILE"; then sed -i "s|^$key=.*|$key=$value|" "$ENV_FILE"; else echo "$key=$value" >>"$ENV_FILE"; fi
+}
 
 usage() {
   cat <<EOF
@@ -23,7 +31,10 @@ Usage: sudo arkpanel <command>
   update                     Update the panel to the latest version from GitHub
   create-user <name>         Add a panel user (asks for a password, empty = generate)
   reset-password <name>      Reset a user's password (asks for the new one)
+  reset-2fa <name>           Turn off two-factor login for a user (lost phone)
   list-users                 List panel users
+  enable-https               Serve the panel over HTTPS with a self-signed certificate
+  disable-https              Go back to plain HTTP
   stop-servers               Save and stop all running game servers
   uninstall                  Remove the panel (asks before deleting game data)
 EOF
@@ -47,13 +58,24 @@ case "$cmd" in
     ;;
   update)
     need_root update
+    FROM_PANEL=0
+    [[ "${1:-}" == "--from-panel" ]] && FROM_PANEL=1
+    if [[ $FROM_PANEL -eq 1 ]]; then
+      : >"$UPDATE_LOG"   # one log per update, read by the panel
+      echo "OBELISK_UPDATE_START $(date -Is)"
+      trap 'rc=$?; [[ $rc -eq 0 ]] && echo "OBELISK_UPDATE_OK" || echo "OBELISK_UPDATE_FAILED (exit $rc)"' EXIT
+    fi
     echo "Updating Obelisk..."
-    BRANCH="$(as_user git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)"
-    # Mirror GitHub exactly (local changes in the code folder are discarded; data lives elsewhere)
-    as_user git -C "$APP_DIR" fetch --quiet origin "$BRANCH"
-    as_user git -C "$APP_DIR" checkout --quiet --force -B "$BRANCH" "origin/$BRANCH"
-    # run the installer from the freshly downloaded code
-    ARKPANEL_BRANCH="$BRANCH" bash "$APP_DIR/install.sh" --update
+    # Where to update from comes only from the root-owned config file, never from the
+    # existing code folder. Download a fresh copy into a folder only root can access and
+    # run the installer from there; it builds the new version and swaps it in.
+    # shellcheck disable=SC1090
+    REPO_URL="$(. "$ENV_FILE"; echo "${REPO_URL:-https://github.com/TimonNL2/obelisk-ark-panel.git}")"
+    # shellcheck disable=SC1090
+    BRANCH="$(. "$ENV_FILE"; echo "${BRANCH:-main}")"
+    SRC="$(mktemp -d /opt/.arkpanel-src.XXXXXX)"
+    git clone --quiet --depth 1 --branch "$BRANCH" "$REPO_URL" "$SRC" || { rm -rf "$SRC"; echo "Download from $REPO_URL failed"; exit 1; }
+    ARKPANEL_SOURCE="$SRC" ARKPANEL_BRANCH="$BRANCH" ARKPANEL_REPO="$REPO_URL" bash "$SRC/install.sh" --update
     ;;
   create-user|reset-password)
     need_root "$cmd"
@@ -71,9 +93,44 @@ case "$cmd" in
     unset ARKPANEL_PASSWORD
     systemctl start arkpanel
     ;;
+  reset-2fa)
+    need_root reset-2fa
+    [[ -n "${1:-}" ]] || { echo "Usage: sudo arkpanel reset-2fa <username>"; exit 1; }
+    systemctl stop arkpanel
+    cli reset-2fa "$1" || true
+    systemctl start arkpanel
+    ;;
   list-users)
     need_root list-users
     cli list-users
+    ;;
+  enable-https)
+    need_root enable-https
+    install -d -m 750 -o root -g "$SERVICE_USER" "$ENV_DIR/tls"
+    host="$(hostname -f 2>/dev/null || hostname)"
+    san="DNS:$host,DNS:localhost,IP:127.0.0.1"
+    for ip in $(hostname -I 2>/dev/null); do san="$san,IP:$ip"; done
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 -days 3650 -nodes \
+      -subj "/CN=$host/O=Obelisk ARK panel" -addext "subjectAltName=$san" \
+      -keyout "$ENV_DIR/tls/key.pem" -out "$ENV_DIR/tls/cert.pem" >/dev/null 2>&1
+    chown root:"$SERVICE_USER" "$ENV_DIR/tls/key.pem" "$ENV_DIR/tls/cert.pem"
+    chmod 640 "$ENV_DIR/tls/key.pem"; chmod 644 "$ENV_DIR/tls/cert.pem"
+    set_env TLS_CERT "$ENV_DIR/tls/cert.pem"
+    set_env TLS_KEY "$ENV_DIR/tls/key.pem"
+    set_env SECURE_COOKIES 1
+    systemctl restart arkpanel
+    port="$(. "$ENV_FILE"; echo "${PORT:-8080}")"
+    echo "HTTPS is on: https://$(hostname -I | awk '{print $1}'):$port"
+    echo "Your browser warns about the self-signed certificate once: choose Advanced -> Continue."
+    echo "Everyone has to log in again."
+    ;;
+  disable-https)
+    need_root disable-https
+    set_env TLS_CERT ""
+    set_env TLS_KEY ""
+    set_env SECURE_COOKIES 0
+    systemctl restart arkpanel
+    echo "HTTPS is off. The panel uses plain HTTP again."
     ;;
   stop-servers)
     need_root stop-servers
@@ -87,10 +144,12 @@ case "$cmd" in
     DATA_DIR="$(. "$ENV_FILE" 2>/dev/null; echo "${DATA_DIR:-/var/lib/arkpanel}")"
     systemctl stop arkpanel || true
     cli stop-all 240 || true
-    systemctl disable --now arkpanel-servers arkpanel 2>/dev/null || true
-    rm -f /etc/systemd/system/arkpanel.service /etc/systemd/system/arkpanel-servers.service /etc/sysctl.d/60-arkpanel.conf
+    systemctl disable --now arkpanel-update.path arkpanel-servers arkpanel 2>/dev/null || true
+    rm -f /etc/systemd/system/arkpanel.service /etc/systemd/system/arkpanel-servers.service \
+      /etc/systemd/system/arkpanel-update.path /etc/systemd/system/arkpanel-update.service \
+      /etc/sysctl.d/60-arkpanel.conf "$UPDATE_LOG"
     systemctl daemon-reload
-    rm -rf "$APP_DIR" /etc/arkpanel
+    rm -rf "$APP_DIR" "$ENV_DIR"
     read -r -p "Also delete ALL game servers, saves and backups in $DATA_DIR? [y/N] " b
     if [[ "$b" =~ ^[Yy]$ ]]; then
       rm -rf "$DATA_DIR"
