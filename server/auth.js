@@ -35,12 +35,20 @@ export async function createUser(username, password) {
 
 export const publicUser = (u) => ({ id: u.id, username: u.username, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null });
 
+/**
+ * Parse a Cookie header. Never throws: cookies come straight from the client, and a
+ * malformed value (e.g. "%E0%A4%A") must not be able to crash the panel.
+ */
 export function parseCookies(header) {
   const out = {};
-  for (const part of (header || '').split(';')) {
+  if (typeof header !== 'string') return out;
+  for (const part of header.slice(0, 8192).split(';')) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
-    out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim());
+    const raw = part.slice(eq + 1).trim();
+    let value = raw;
+    try { value = decodeURIComponent(raw); } catch { /* keep the raw value */ }
+    out[part.slice(0, eq).trim()] = value;
   }
   return out;
 }
@@ -118,12 +126,18 @@ const attempts = new Map();
 export function checkLoginRate(ip) {
   const now = Date.now();
   const list = (attempts.get(ip) || []).filter((t) => now - t < 15 * 60000);
-  attempts.set(ip, list);
+  if (list.length) attempts.set(ip, list); else attempts.delete(ip);
   if (list.length >= 10) throw new HttpError(429, 'Too many login attempts. Try again in 15 minutes.');
 }
 export function recordFailedLogin(ip) {
+  const now = Date.now();
+  // keep memory bounded when many different addresses try to log in
+  if (attempts.size > 5000) {
+    for (const [key, list] of attempts) if (!list.some((t) => now - t < 15 * 60000)) attempts.delete(key);
+    if (attempts.size > 5000) attempts.clear();
+  }
   const list = attempts.get(ip) || [];
-  list.push(Date.now());
+  list.push(now);
   attempts.set(ip, list);
 }
 export function clearLoginAttempts(ip) {

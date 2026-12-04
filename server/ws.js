@@ -12,8 +12,21 @@ import { sendCommand } from './serverManager.js';
 export function attachWebsocket(httpServer) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
+  // This handler runs outside Express, so an exception here would not become a 500
+  // response but crash the whole process. Treat every failure as a rejected request.
   httpServer.on('upgrade', (req, socket, head) => {
-    if (!req.url.startsWith('/ws')) return socket.destroy();
+    socket.on('error', () => socket.destroy());
+    try {
+      handleUpgrade(req, socket, head);
+    } catch (err) {
+      console.error('[ws] Rejected upgrade:', err.message);
+      try { socket.write('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch { /* ignore */ }
+      socket.destroy();
+    }
+  });
+
+  function handleUpgrade(req, socket, head) {
+    if (!req.url || !req.url.startsWith('/ws')) return socket.destroy();
     // Only accept connections from the panel's own pages (blocks cross-site WebSocket hijacking).
     const origin = req.headers.origin;
     if (origin) {
@@ -34,10 +47,14 @@ export function attachWebsocket(httpServer) {
       ws.user = found.user;
       wss.emit('connection', ws, req);
     });
-  });
+  }
+
+  wss.on('error', (err) => console.error('[ws] Server error:', err.message));
 
   wss.on('connection', (ws) => {
     const subs = new Map();
+    // Invalid frames (bad UTF-8, too large, ...) emit 'error'; without a listener that would crash the process.
+    ws.on('error', () => ws.terminate());
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
     const send = (msg) => { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); };
@@ -45,6 +62,7 @@ export function attachWebsocket(httpServer) {
     ws.on('message', async (raw) => {
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
       const id = String(msg.serverId || '');
       if (!getServer(id)) return send({ type: 'error', message: 'Server not found' });
       if (msg.type === 'subscribe' && !subs.has(id)) {
