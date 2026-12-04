@@ -967,8 +967,12 @@ export function publicServer(server, { full = false } = {}) {
   const r = rt(server.id);
   const cluster = server.clusterId ? getCluster(server.clusterId) : null;
   const ip = settings().publicIp || publicIp();
+  // Passwords only go to the server's own settings page (full), not to every list
+  // that the interface polls every few seconds.
+  const { adminPassword, serverPassword, ...rest } = server;
   return {
-    ...server,
+    ...rest,
+    ...(full ? { adminPassword, serverPassword } : { hasServerPassword: !!serverPassword }),
     gameName: GAMES[server.game].name,
     gameShort: GAMES[server.game].short,
     mapName: mapName(server),

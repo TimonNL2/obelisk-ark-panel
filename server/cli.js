@@ -42,7 +42,9 @@ try {
   switch (cmd) {
     case 'create-user': {
       requireStopped();
-      const [username, pw] = args;
+      // the password can come from ARKPANEL_PASSWORD so it never shows up in the process list
+      const [username, pwArg] = args;
+      const pw = pwArg || process.env.ARKPANEL_PASSWORD || '';
       if (!username) throw new Error('Usage: create-user <username> [password]');
       const password = pw || genPassword();
       await createUser(username, password);
@@ -52,7 +54,9 @@ try {
     }
     case 'reset-password': {
       requireStopped();
-      const [username, pw] = args;
+      // the password can come from ARKPANEL_PASSWORD so it never shows up in the process list
+      const [username, pwArg] = args;
+      const pw = pwArg || process.env.ARKPANEL_PASSWORD || '';
       const user = db.data.users.find((u) => u.username.toLowerCase() === String(username || '').toLowerCase());
       if (!user) throw new Error(`User "${username}" not found`);
       const password = pw || genPassword();

@@ -136,7 +136,9 @@ You can also update the panel from **Settings → About & update**.
   - login rate limiting, and logins take the same time whether or not the username exists
   - bcrypt password hashes
   - WebSockets only from the panel's own origin
-  - every file manager path is locked inside its server folder, symlinks included
+  - every file manager path is locked inside its server folder, symlinks included (archives store links, never the files they point to)
+  - only tiny requests are read before login, and slow or stuck connections are closed (no memory exhaustion without an account)
+  - passwords are only sent to the settings page that needs them, and are never passed on the command line (installer and `arkpanel` ask for them instead)
 - **Verified downloads.** GE-Proton is checked against its published SHA-512 checksum. Everything is downloaded over HTTPS.
 - **Lean install.** Build tools are removed after the web interface is built, and production dependencies have no known vulnerabilities (`npm audit`).
 

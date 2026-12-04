@@ -53,9 +53,11 @@ app.use((req, res, next) => {
 // gzip responses (API JSON and the web interface), except file downloads which are already big/binary
 app.use(compression({ filter: (req, res) => !/\/(download|upload)\b/.test(req.path) && compression.filter(req, res) }));
 
-app.use('/api', express.json({ limit: '15mb' }));
+// Request bodies: only tiny ones before login (login form), large ones (file editor)
+// only after the session is checked, so nobody can exhaust memory without an account.
+app.use('/api/auth', express.json({ limit: '16kb' }));
 app.use('/api', authRouter);
-app.use('/api', requireAuth, usersRouter, serversRouter, clustersRouter, filesRouter, systemRouter);
+app.use('/api', requireAuth, express.json({ limit: '15mb' }), usersRouter, serversRouter, clustersRouter, filesRouter, systemRouter);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Unknown API endpoint' }));
 
 // Frontend (built by `npm run build`)
@@ -78,7 +80,12 @@ app.use((err, req, res, next) => {
   if (!res.headersSent) res.status(status).json({ error: err.message || 'Internal error' });
 });
 
-const server = http.createServer(app);
+// Slow or stuck clients: headers must arrive within 20 s (checked every 5 s) and a connection
+// that sends nothing for 2 minutes is closed. No total request time limit, so big uploads still work.
+const server = http.createServer({ headersTimeout: 20000, requestTimeout: 0, connectionsCheckingInterval: 5000 }, app);
+server.timeout = 120000;
+server.keepAliveTimeout = 10000;
+server.maxHeadersCount = 100;
 attachWebsocket(server);
 
 if (!db.data.users.length) {

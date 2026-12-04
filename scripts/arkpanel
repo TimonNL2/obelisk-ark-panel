@@ -21,8 +21,8 @@ Usage: sudo arkpanel <command>
   start | stop | restart     Control the panel (game servers keep running)
   logs                       Follow the panel log
   update                     Update the panel to the latest version from GitHub
-  create-user <name> [pw]    Add a panel user (password generated if omitted)
-  reset-password <name> [pw] Reset a user's password
+  create-user <name>         Add a panel user (asks for a password, empty = generate)
+  reset-password <name>      Reset a user's password (asks for the new one)
   list-users                 List panel users
   stop-servers               Save and stop all running game servers
   uninstall                  Remove the panel (asks before deleting game data)
@@ -57,9 +57,18 @@ case "$cmd" in
     ;;
   create-user|reset-password)
     need_root "$cmd"
-    [[ -n "${1:-}" ]] || { echo "Usage: sudo arkpanel $cmd <username> [password]"; exit 1; }
+    [[ -n "${1:-}" ]] || { echo "Usage: sudo arkpanel $cmd <username>"; exit 1; }
+    # Ask for the password instead of taking it as an argument (arguments are visible in "ps"
+    # and end up in the shell history). Empty = generate one.
+    if [[ -n "${2:-}" ]]; then
+      export ARKPANEL_PASSWORD="$2"
+    elif [[ -t 0 ]]; then
+      read -r -s -p "New password for $1 (min. 8 characters, empty = generate): " ARKPANEL_PASSWORD; echo
+      export ARKPANEL_PASSWORD
+    fi
     systemctl stop arkpanel
-    cli "$cmd" "$@" || true
+    cli "$cmd" "$1" || true
+    unset ARKPANEL_PASSWORD
     systemctl start arkpanel
     ;;
   list-users)

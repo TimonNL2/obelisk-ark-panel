@@ -120,6 +120,8 @@ function validate(input, existing = {}) {
   if (s.targetType === 'cluster' && !getCluster(s.targetId)) throw notFound('Cluster not found');
   if (input.cron !== undefined) {
     const cron = String(input.cron).trim();
+    // 5 fields only (minute precision): a seconds field would allow e.g. a restart every second
+    if (cron.split(/\s+/).length !== 5) throw badRequest('Invalid schedule: use 5 fields (minute hour day month weekday)');
     try { new Cron(cron, { paused: true }).stop(); } catch (err) { throw badRequest(`Invalid schedule: ${err.message}`); }
     s.cron = cron;
   }

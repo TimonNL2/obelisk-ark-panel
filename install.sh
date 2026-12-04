@@ -299,7 +299,8 @@ if [[ "$USER_COUNT" == "0" ]]; then
     ADMIN_PASS="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 16)"
     ADMIN_MSG="    Password:  ${C_BOLD}${ADMIN_PASS}${C_RESET}   ${C_DIM}(generated, change it under Settings → My account)${C_RESET}"
   fi
-  as_user "$NODE_BIN" "$APP_DIR/server/cli.js" create-user "$ADMIN_USER" "$ADMIN_PASS" >/dev/null
+  # pass the password through the environment, not as an argument (arguments are visible in "ps")
+  ( export ARKPANEL_PASSWORD="$ADMIN_PASS"; as_user "$NODE_BIN" "$APP_DIR/server/cli.js" create-user "$ADMIN_USER" >/dev/null )
   ok "Admin account '$ADMIN_USER' created"
   ADMIN_MSG="    Username:  ${C_BOLD}${ADMIN_USER}${C_RESET}"$'\n'"${ADMIN_MSG}"
 fi

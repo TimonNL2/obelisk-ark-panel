@@ -62,8 +62,9 @@ filesRouter.get(`${base}/download`, (req, res) => {
   if (st.isFile()) return res.download(target);
   // folders are streamed as .tar.gz
   const name = target === r ? `${req.params.type}-${req.params.id}` : path.basename(target);
+  // res.attachment encodes any file name safely (unicode, quotes) for the header
+  res.attachment(`${name}.tar.gz`);
   res.setHeader('Content-Type', 'application/gzip');
-  res.setHeader('Content-Disposition', `attachment; filename="${name.replace(/"/g, '')}.tar.gz"`);
   const tar = spawn('tar', ['-czf', '-', '-C', path.dirname(target), path.basename(target)]);
   tar.stdout.pipe(res);
   tar.on('error', () => res.destroy());

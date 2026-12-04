@@ -137,7 +137,7 @@ export async function compressPaths(root, rel, names, archiveName) {
   const out = safePath(root, path.posix.join(rel || '', name));
   if (fs.existsSync(out)) throw badRequest('An archive with that name already exists');
   const res = isZip
-    ? await runCommand('zip', ['-r', '-q', out, ...items], { cwd: dir })
+    ? await runCommand('zip', ['-r', '-q', '-y', out, ...items], { cwd: dir }) // -y: store symlinks as links, never the file they point to
     : await runCommand('tar', ['-czf', out, ...items], { cwd: dir });
   if (res.code !== 0) throw badRequest(`Compress failed: ${res.output.split('\n').slice(-2).join(' ')}`);
   return name;
